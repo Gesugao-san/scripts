@@ -17,17 +17,22 @@ Examples:
 	python gh-name-scan.py --length 1
 	python gh-name-scan.py --length 0-2 --delay 10-30
 	python gh-name-scan.py --prefix gesu --length 2 --charset abc-
+	python gh-name-scan.py --config other.ini
 	GITHUB_TOKEN=ghp_xxx python gh-name-scan.py --api --length 2
 
-CSV columns: CHECKED_AT,HTTP_CODE,NAME
+CSV (";"-separated) columns: CHECKED_AT;HTTP_CODE;NAME
 (status is derived from HTTP_CODE; empty code = network error)
 
 Exit codes:
 	0 - success (also after Ctrl+C or a stop on repeated errors)
-	2 - invalid input (bad option, missing token for --api)
+	2 - invalid input (bad option or config, missing token for --api)
+
+Config: gh-name-scan.ini next to this script (or --config PATH), section
+[scan]; every key there is required. CLI flags override config values.
 """
 
 import argparse
+import configparser
 import csv
 import itertools
 import os
@@ -40,20 +45,27 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-# Defaults; every one can be overridden by a CLI flag.
-SETTINGS = {
-	"prefix": "gesu",
-	"length": "1",  # "N" or "MIN-MAX", e.g. "0-2"
-	"charset": "abcdefghijklmnopqrstuvwxyz0123456789-",
-	"out": "gh-names.csv",
-	"delay": "5-15",  # seconds between requests: "S" or random "MIN-MAX"
-	"timeout": 15.0,  # seconds per request
-	"retries": 4,  # attempts per name on 429/5xx/network errors
-	"max_errors": 5,  # stop after N ERROR names in a row (0 = never)
-	"web_url": "https://github.com",
-	"api_url": "https://api.github.com/users",
+# Settings come from an INI file (section [scan]); CLI flags override them.
+DEFAULT_CONFIG = os.path.join(
+	os.path.dirname(os.path.abspath(__file__)), "gh-name-scan.ini"
+)
+CONFIG_SECTION = "scan"
+
+# key -> converter applied to the raw INI text.
+SETTING_TYPES = {
+	"prefix": str,
+	"length": str,
+	"charset": str,
+	"out": str,
+	"delay": str,
+	"timeout": float,
+	"retries": int,
+	"max_errors": int,
+	"web_url": str,
+	"api_url": str,
 }
 
+CSV_DELIMITER = ";"
 CSV_HEADER = ["CHECKED_AT", "HTTP_CODE", "NAME"]
 FINAL_STATUSES = {"FREE", "TAKEN"}
 MAX_NAME_LEN = 39
@@ -154,7 +166,7 @@ def load_done(path: str) -> set:
 		return set()
 	latest = {}
 	with open(path, newline="", encoding="utf-8") as handle:
-		for row in csv.DictReader(handle):
+		for row in csv.DictReader(handle, delimiter=CSV_DELIMITER):
 			name = (row.get("NAME") or "").strip().lower()
 			if not name:
 				continue
@@ -170,7 +182,7 @@ def open_log(path: str):
 	"""
 	is_new = not os.path.exists(path) or os.path.getsize(path) == 0
 	handle = open(path, "a", newline="", encoding="utf-8")
-	writer = csv.writer(handle)
+	writer = csv.writer(handle, delimiter=CSV_DELIMITER)
 	if is_new:
 		writer.writerow(CSV_HEADER)
 		handle.flush()
@@ -258,46 +270,83 @@ def check_name(name: str, base_url: str, timeout: float, retries: int, token):
 	return "ERROR", code
 
 
-def build_parser() -> argparse.ArgumentParser:
-	"""Build the CLI parser with defaults taken from SETTINGS."""
+def load_settings(path: str) -> dict:
+	"""
+	Read and type-convert the [scan] section of the INI config.
+
+	:param path: config file path.
+	:returns: settings dict keyed like SETTING_TYPES.
+	:raises ValueError: on a missing file, section, key or a bad value.
+	"""
+	parser = configparser.ConfigParser(interpolation=None)
+	if not parser.read(path, encoding="utf-8"):
+		raise ValueError(f"config not found: {path}")
+	if not parser.has_section(CONFIG_SECTION):
+		raise ValueError(f"{path}: no [{CONFIG_SECTION}] section")
+	section = parser[CONFIG_SECTION]
+	missing = [key for key in SETTING_TYPES if key not in section]
+	if missing:
+		raise ValueError(f"{path}: missing keys: {', '.join(missing)}")
+	settings = {}
+	for key, convert in SETTING_TYPES.items():
+		try:
+			settings[key] = convert(section[key].strip())
+		except ValueError:
+			raise ValueError(f"{path}: bad {key}: {section[key]!r}") from None
+	return settings
+
+
+def config_path(argv) -> str:
+	"""Pick --config out of argv before the full parser is built."""
+	pre = argparse.ArgumentParser(add_help=False)
+	pre.add_argument("--config", default=DEFAULT_CONFIG)
+	return pre.parse_known_args(argv)[0].config
+
+
+def build_parser(settings: dict) -> argparse.ArgumentParser:
+	"""Build the CLI parser with defaults taken from the config."""
 	parser = argparse.ArgumentParser(
 		description="Find free GitHub user/org names: <prefix><N chars>.",
 	)
 	add = parser.add_argument
 	add(
-		"-p", "--prefix", default=SETTINGS["prefix"],
+		"--config", default=DEFAULT_CONFIG,
+		help="INI config path (default: gh-name-scan.ini next to the script)",
+	)
+	add(
+		"-p", "--prefix", default=settings["prefix"],
 		help="fixed name start (default: %(default)s)",
 	)
 	add(
 		"-n", "--length", type=parse_length,
-		default=parse_length(SETTINGS["length"]),
+		default=parse_length(settings["length"]),
 		help=f'suffix length: "N" or "MIN-MAX" '
-		f'(default: {SETTINGS["length"]})',
+		f'(default: {settings["length"]})',
 	)
 	add(
-		"-c", "--charset", default=SETTINGS["charset"],
+		"-c", "--charset", default=settings["charset"],
 		help="suffix characters (default: a-z0-9-)",
 	)
 	add(
-		"-o", "--out", default=SETTINGS["out"],
+		"-o", "--out", default=settings["out"],
 		help="CSV log path (default: %(default)s)",
 	)
 	add(
 		"-d", "--delay", type=parse_delay,
-		default=parse_delay(SETTINGS["delay"]),
+		default=parse_delay(settings["delay"]),
 		help=f'seconds between requests: "S" or random "MIN-MAX" '
-		f'(default: {SETTINGS["delay"]})',
+		f'(default: {settings["delay"]})',
 	)
 	add(
-		"-t", "--timeout", type=float, default=SETTINGS["timeout"],
+		"-t", "--timeout", type=float, default=settings["timeout"],
 		help="request timeout, s (default: %(default)s)",
 	)
 	add(
-		"-r", "--retries", type=int, default=SETTINGS["retries"],
+		"-r", "--retries", type=int, default=settings["retries"],
 		help="attempts per name (default: %(default)s)",
 	)
 	add(
-		"-e", "--max-errors", type=int, default=SETTINGS["max_errors"],
+		"-e", "--max-errors", type=int, default=settings["max_errors"],
 		help="stop after N errors in a row, 0 = never (default: %(default)s)",
 	)
 	add(
@@ -351,7 +400,13 @@ def scan(todo: list, args, base_url: str, token) -> dict:
 
 def main(argv=None) -> int:
 	"""Entry point: generate, skip known, check, log."""
-	args = build_parser().parse_args(argv)
+	try:
+		settings = load_settings(config_path(argv))
+		parser = build_parser(settings)
+	except (ValueError, argparse.ArgumentTypeError, configparser.Error) as err:
+		log(f"[x] {err}")
+		return 2
+	args = parser.parse_args(argv)
 	if not args.charset:
 		log("[x] --charset is empty")
 		return 2
@@ -362,7 +417,7 @@ def main(argv=None) -> int:
 		return 2
 	if not args.api:
 		token = None  # never send the token to github.com HTML pages
-	default_url = SETTINGS["api_url"] if args.api else SETTINGS["web_url"]
+	default_url = settings["api_url"] if args.api else settings["web_url"]
 	base_url = args.base_url or default_url
 
 	done = load_done(args.out)
