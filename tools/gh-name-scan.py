@@ -28,7 +28,9 @@ Exit codes:
 	2 - invalid input (bad option or config, missing token for --api)
 
 Config: gh-name-scan.ini next to this script (or --config PATH), section
-[scan]; every key there is required. CLI flags override config values.
+[scan]; every key there is required. Create it from the tracked template:
+copy gh-name-scan.example.ini to gh-name-scan.ini (the copy is ignored by
+git). CLI flags override config values.
 """
 
 import argparse
@@ -280,7 +282,10 @@ def load_settings(path: str) -> dict:
 	"""
 	parser = configparser.ConfigParser(interpolation=None)
 	if not parser.read(path, encoding="utf-8"):
-		raise ValueError(f"config not found: {path}")
+		raise ValueError(
+			f"config not found: {path} "
+			"(copy gh-name-scan.example.ini to gh-name-scan.ini)"
+		)
 	if not parser.has_section(CONFIG_SECTION):
 		raise ValueError(f"{path}: no [{CONFIG_SECTION}] section")
 	section = parser[CONFIG_SECTION]

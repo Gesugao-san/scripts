@@ -135,3 +135,5 @@ windows/network/results/
 ### tools/gh-name-scan.py ###
 # Scan logs (default output name)
 gh-names.csv
+# Local config (template: tools/gh-name-scan.example.ini)
+tools/gh-name-scan.ini
