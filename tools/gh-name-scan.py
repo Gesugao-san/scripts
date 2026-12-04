@@ -2,8 +2,8 @@
 """
 GitHub name scanner: find free user/organization names by prefix.
 
-Generates every valid name "<prefix><N chars>" and checks whether
-"https://github.com/<name>" exists. A 404 means "no account or
+Generates every valid name "<prefix><N chars>" and checks, in random
+order, whether "https://github.com/<name>" exists. A 404 means "no account or
 organization with this name" (a candidate), 200/3xx means the name is
 taken. Results are appended to a CSV log (like RealiTLScanner does):
 names already in the log with a final status (FREE/TAKEN) are skipped
@@ -428,6 +428,7 @@ def main(argv=None) -> int:
 	done = load_done(args.out)
 	names = generate_names(args.prefix, args.length, args.charset)
 	todo = [name for name in names if name not in done]
+	random.shuffle(todo)  # random order: no alphabetical pattern in requests
 	log(f"[i] {len(todo)} to check, {len(done)} already in {args.out}")
 
 	if args.dry_run:
