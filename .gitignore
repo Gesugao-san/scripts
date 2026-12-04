@@ -131,3 +131,7 @@ pairs.txt
 windows/network/servers.txt
 # Saved runs (plain-text tables)
 windows/network/results/
+
+### tools/gh-name-scan.py ###
+# Scan logs (default output name)
+gh-names.csv
