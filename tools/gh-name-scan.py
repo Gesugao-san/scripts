@@ -19,7 +19,8 @@ Examples:
 	python gh-name-scan.py --prefix gesu --length 2 --charset abc-
 	GITHUB_TOKEN=ghp_xxx python gh-name-scan.py --api --length 2
 
-CSV columns: NAME,STATUS,HTTP_CODE,CHECKED_AT
+CSV columns: CHECKED_AT,HTTP_CODE,NAME
+(status is derived from HTTP_CODE; empty code = network error)
 
 Exit codes:
 	0 - success (also after Ctrl+C or a stop on repeated errors)
@@ -53,7 +54,7 @@ SETTINGS = {
 	"api_url": "https://api.github.com/users",
 }
 
-CSV_HEADER = ["NAME", "STATUS", "HTTP_CODE", "CHECKED_AT"]
+CSV_HEADER = ["CHECKED_AT", "HTTP_CODE", "NAME"]
 FINAL_STATUSES = {"FREE", "TAKEN"}
 MAX_NAME_LEN = 39
 USER_AGENT = "gh-name-scan/1.0 (+https://github.com/Gesugao-san/scripts)"
@@ -157,7 +158,7 @@ def load_done(path: str) -> set:
 			name = (row.get("NAME") or "").strip().lower()
 			if not name:
 				continue
-			latest[name] = (row.get("STATUS") or "").strip().upper()
+			latest[name] = code_status((row.get("HTTP_CODE") or "").strip())
 	return {name for name, status in latest.items() if status in FINAL_STATUSES}
 
 
@@ -183,6 +184,13 @@ def classify(code: int) -> str:
 	if 300 <= code < 400:
 		return "TAKEN"
 	return "ERROR"
+
+
+def code_status(text: str) -> str:
+	"""Status for an HTTP code read from the log ("" or junk = ERROR)."""
+	if not text.isdigit():
+		return "ERROR"
+	return classify(int(text))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -322,7 +330,7 @@ def scan(todo: list, args, base_url: str, token) -> dict:
 				name, base_url, args.timeout, args.retries, token
 			)
 			stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-			writer.writerow([name, status, code, stamp])
+			writer.writerow([stamp, code, name])
 			handle.flush()  # every row survives a crash or Ctrl+C
 			counts[status] += 1
 			mark = "+" if status == "FREE" else " "
