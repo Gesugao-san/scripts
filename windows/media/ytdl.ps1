@@ -5,8 +5,9 @@
 
 .DESCRIPTION
   Wraps yt-dlp with a fixed option set: best video+audio merged into MKV,
-  embedded thumbnail and chapters, artist/title parsed from the video title
-  (falls back to uploader), extractor names shortened (youtube → YT,
+  embedded thumbnail and chapters (SponsorBlock segments marked as
+  chapters), artist/title parsed from the video title (falls back to
+  uploader), extractor names shortened (youtube → YT,
   vkvideo → VK). Files are named
   "<artist> - <title> [<extractor><sep><id>].<ext>".
 
@@ -47,6 +48,8 @@ $ytOpts = @(
   '--embed-thumbnail', '--embed-chapters', '--add-metadata'
   '-f', 'bv+ba/b'
   '--merge-output-format', 'mkv'
+  # SponsorBlock segments as chapters (nothing is cut out)
+  '--sponsorblock-mark', 'all'
   # "Artist - Title" in the video title -> artist/title tags
   '--metadata-from-title', '(?P<artist>.+?) - (?P<title>.+)'
   # No artist parsed -> use uploader as artist
